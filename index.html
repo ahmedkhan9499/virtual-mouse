@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Virtual Mouse demo</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef3f6;--ink:#14263a;--go:#0a7d6c}
+@media (prefers-color-scheme:dark){:root{--bg:#10202f;--ink:#e8f1f5;--go:#3ed2b4}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Trebuchet MS",system-ui,sans-serif}
+main{max-width:720px;margin:auto;padding:24px 16px}
+h1{font-size:1.8rem;margin:0 0 8px}
+canvas{width:100%;background:#000;border-radius:8px}
+button{font:inherit;padding:12px 24px;margin-right:8px;border:0;border-radius:6px;background:var(--go);color:var(--bg);cursor:pointer}
+button:disabled{opacity:.5}
+</style>
+</head>
+<body>
+<main>
+<h1>AI Virtual Mouse demo</h1>
+<p>Index finger moves the cursor. Thumb + middle finger is a left click on a box. Thumb + ring finger is a right click. This demo moves a cursor inside the page only.</p>
+<button id="start">Start demo</button><button id="pause">Pause</button>
+<p id="status" role="status"></p>
+<canvas id="view" width="640" height="480"></canvas>
+</main>
+<script type="module">
+const $ = id => document.getElementById(id);
+const CDN = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+const video = document.createElement("video");
+video.playsInline = true; video.muted = true;
+const canvas = $("view"), ctx = canvas.getContext("2d");
+const boxes = [0, 1, 2].map(i => ({ x: 70 + i * 190, y: 170, on: false }));
+let landmarker, x = 320, y = 240, held = null, paused = false, menu = null;
+
+$("pause").onclick = () => {
+  paused = !paused;
+  $("pause").textContent = paused ? "Resume" : "Pause";
+};
+
+$("start").onclick = async () => {
+  $("start").disabled = true;
+  $("status").textContent = "Loading, please wait…";
+  try {
+    const { HandLandmarker, FilesetResolver } = await import(CDN + "/vision_bundle.mjs");
+    landmarker = await HandLandmarker.createFromOptions(
+      await FilesetResolver.forVisionTasks(CDN + "/wasm"), {
+        baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task" },
+        runningMode: "VIDEO", numHands: 1
+      });
+    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+    await video.play();
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    loop();
+  } catch (e) {
+    $("status").textContent = "Could not start: " + e.message + ". Allow the camera, then reload.";
+  }
+};
+
+function loop() {
+  const w = canvas.width, h = canvas.height;
+  ctx.save();
+  ctx.translate(w, 0); ctx.scale(-1, 1);
+  ctx.drawImage(video, 0, 0, w, h);
+  ctx.restore();
+
+  const hand = landmarker.detectForVideo(video, performance.now()).landmarks[0];
+  $("status").textContent = paused ? "Paused" : hand ? "Hand detected" : "No hand, show your hand";
+  if (hand && !paused) {
+    const p = i => [(1 - hand[i].x) * w, hand[i].y * h];
+    const near = (a, b) => Math.hypot(p(a)[0] - p(b)[0], p(a)[1] - p(b)[1]) < 35;
+    const clamp = (v, max) => Math.min(max, Math.max(0, v));
+    x += (clamp((p(8)[0] - 100) / (w - 200) * w, w) - x) * 0.3;
+    y += (clamp((p(8)[1] - 80) / (h - 200) * h, h) - y) * 0.3;
+    const gesture = near(4, 12) ? "left" : near(4, 16) ? "right" : null;
+    if (gesture && gesture !== held) {
+      if (gesture === "right") menu = [x, y];
+      else {
+        menu = null;
+        for (const b of boxes)
+          if (x > b.x && x < b.x + 120 && y > b.y && y < b.y + 120) b.on = !b.on;
+      }
+    }
+    held = gesture;
+  } else held = null;
+
+  ctx.lineWidth = 4;
+  for (const b of boxes) {
+    ctx.strokeStyle = ctx.fillStyle = "#3ed2b4";
+    ctx.strokeRect(b.x, b.y, 120, 120);
+    if (b.on) ctx.fillRect(b.x, b.y, 120, 120);
+  }
+  if (menu) {
+    ctx.fillStyle = "#10202f"; ctx.fillRect(menu[0], menu[1], 170, 44);
+    ctx.fillStyle = "#fff"; ctx.font = "20px sans-serif";
+    ctx.fillText("Right-click menu", menu[0] + 10, menu[1] + 29);
+  }
+  ctx.fillStyle = "#ffd23f";
+  ctx.beginPath(); ctx.arc(x, y, 12, 0, 7); ctx.fill();
+  requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
